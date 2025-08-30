@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Cueva Legendaria RPG 9.0</title>
+<link rel="stylesheet" href="https://pyscript.net/latest/pyscript.css" />
+<script defer src="https://pyscript.net/latest/pyscript.js"></script>
+<style>
+body { background-color: #111; color: #eee; font-family: monospace; }
+pre { background-color: #222; padding: 10px; border-radius: 5px; height: 350px; overflow-y: auto; }
+button { margin: 5px; padding: 10px; font-size: 16px; }
+#controls { margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<h1>Cueva Legendaria RPG 9.0</h1>
+<pre id="game_output"></pre>
+<div id="controls"></div>
+<pre id="ranking_output"></pre>
+
+<py-script>
+import random
+import json
+from js import document, fetch, localStorage
+
+output = Element("game_output")
+controls = Element("controls")
+ranking_output = Element("ranking_output")
+
+# --- Estado del jugador ---
+estado_jugador = {
+    "vida": 30,
+    "inventario": [],
+    "tesoros": 0,
+    "enemigos_derrotados": 0,
+    "salas_recorridas": 0,
+    "posicion": (0,0),
+    "enemigo_actual": None
+}
+
+mapa = [
+    ["Entrada","Pasillo Oscuro","Río Subterráneo"],
+    ["Cámara Dragón","Sala Tesoro","Caverna Secreta"],
+    ["Templo Perdido","Sala Enigmas","Salón Final"]
+]
+
+enemigos = [
+    {"nombre":"Goblin","vida":5,"ataque":(1,4)},
+    {"nombre":"Orco","vida":10,"ataque":(2,6)},
+    {"nombre":"Troll","vida":12,"ataque":(3,7)},
+    {"nombre":"Dragón","vida":15,"ataque":(3,9)}
+]
+
+objetos = ["espada","escudo","poción","llave dorada","gema mágica"]
+
+# --- Funciones ---
+def barra_vida(vida, max_vida=30):
+    total = 20
+    llenado = int(vida / max_vida * total)
+    return "[" + "#"*llenado + "-"*(total-llenado) + f"] {vida}/{max_vida}"
+
+def mostrar_estado():
+    texto = f"\n💖 Vida: {barra_vida(estado_jugador['vida'])}\n"
+    texto += f"🎒 Inventario: {estado_jugador['inventario']}\n"
+    texto += f"🏆 Tesoros: {estado_jugador['tesoros']} | ⚔️ Enemigos: {estado_jugador['enemigos_derrotados']}\n"
+    texto += f"Salas recorridas: {estado_jugador['salas_recorridas']}\n"
+    output.write(texto)
+
+def mostrar_mapa():
+    texto = "\nMapa de la cueva (T = tu posición):\n"
+    for y, fila in enumerate(mapa):
+        fila_str = ""
+        for x, sala in enumerate(fila):
+            if (x,y) == estado_jugador['posicion']:
+                fila_str += " T "
+            else:
+                fila_str += " ■ "
+        texto += fila_str + "\n"
+    output.write(texto)
+
+# --- Combate interactivo ---
+def iniciar_combate(enemigo):
+    estado_jugador["enemigo_actual"] = enemigo
+    output.write(f"\n⚔️ ¡Aparece un {enemigo['nombre']}!\n")
+    actualizar_botones_combate()
+
+def actualizar_botones_combate():
+    controls.element.innerHTML = ""
+    if estado_jugador["enemigo_actual"]:
+        crear_boton("Atacar", atacar)
+        crear_boton("Usar poción", usar_pocion)
+        crear_boton("Huir", huir)
+    else:
+        crear_boton("Siguiente sala", siguiente_sala)
+
+def atacar(e=None):
+    enemigo = estado_jugador["enemigo_actual"]
+    if not enemigo: return
+    dmg = random.randint(3,6)
+    if "espada" in estado_jugador['inventario']: dmg += 3
+    enemigo["vida"] -= dmg
+    output.write(f"\n💥 Atacaste al {enemigo['nombre']} y causaste {dmg} de daño!\n")
+    if enemigo["vida"] <=0:
+        output.write(f"✅ ¡Derrotaste al {enemigo['nombre']}!\n")
+        estado_jugador['enemigos_derrotados'] += 1
+        estado_jugador['tesoros'] += random.randint(1,3)
+        estado_jugador["enemigo_actual"] = None
+        actualizar_botones_combate()
+        mostrar_estado()
+        return
+    dmg_e = random.randint(*enemigo["ataque"])
+    if "escudo" in estado_jugador['inventario']: dmg_e -= 2
+    estado_jugador['vida'] -= dmg_e
+    output.write(f"💀 El {enemigo['nombre']} te hace {dmg_e} de daño!\n")
+    mostrar_estado()
+    if estado_jugador['vida'] <=0:
+        output.write("\n💀 Has muerto. Fin del juego.\n")
+        controls.element.innerHTML = ""
+
+def usar_pocion(e=None):
+    if "poción" in estado_jugador['inventario']:
+        estado_jugador['vida'] += 10
+        estado_jugador['inventario'].remove("poción")
+        output.write("\n💖 Poción usada, vida restaurada.\n")
+    else:
+        output.write("\n⚠️ No tienes poción.\n")
+    mostrar_estado()
+
+def huir(e=None):
+    output.write("\n🏃 Huiste de la pelea.\n")
+    estado_jugador["enemigo_actual"] = None
+    actualizar_botones_combate()
+
+# --- Exploración ---
+def sala(nombre_sala):
+    estado_jugador['salas_recorridas'] +=1
+    mostrar_mapa()
+    output.write(f"\n🏰 Sala: {nombre_sala}\n")
+    evento = random.choice(["enemigo","objeto","trampa","nada"])
+    if evento=="enemigo":
+        e = random.choice(enemigos)
+        iniciar_combate(e)
+    elif evento=="objeto":
+        o = random.choice(objetos)
+        estado_jugador['inventario'].append(o)
+        output.write(f"🎁 Encontraste {o}!\n")
+        crear_boton("Siguiente sala", siguiente_sala)
+    elif evento=="trampa":
+        dmg = random.randint(2,6)
+        estado_jugador['vida'] -= dmg
+        output.write(f"⚠️ Trampa activada! Perdiste {dmg} de vida\n")
+        crear_boton("Siguiente sala", siguiente_sala)
+    else:
+        output.write("La sala está vacía.\n")
+        crear_boton("Siguiente sala", siguiente_sala)
+    mostrar_estado()
+
+def siguiente_sala(e=None):
+    x, y = estado_jugador['posicion']
+    if x+1 < len(mapa[0]):
+        estado_jugador['posicion'] = (x+1,y)
+    elif y+1 < len(mapa):
+        estado_jugador['posicion'] = (0,y+1)
+    else:
+        output.write("\n🏰 ¡Aventura completada!\n")
+        mostrar_ranking()
+        controls.element.innerHTML = ""
+        return
+    sala(mapa[estado_jugador['posicion'][1]][estado_jugador['posicion'][0]])
+
+# --- Botones ---
+def crear_boton(texto, func):
+    btn = document.createElement("button")
+    btn.innerText = texto
+    btn.addEventListener("click", lambda e: func())
+    controls.element.appendChild(btn)
+
+def guardar():
+    localStorage.setItem("CuevaRPG", str(estado_jugador))
+    output.write("\n✅ Partida guardada!\n")
+
+def cargar():
+    data = localStorage.getItem("CuevaRPG")
+    if data:
+        import ast
+        global estado_jugador
+        estado_jugador = ast.literal_eval(data)
+        output.write("\n✅ Partida cargada!\n")
+        mostrar_estado()
+        actualizar_botones_combate()
+
+# --- Ranking global solo lectura ---
+RANKING_URL = "https://docs.google.com/spreadsheets/d/e/YOUR_PUBLISHED_CSV_URL/pub?output=csv"
+
+async def mostrar_ranking():
+    ranking_output.write("\n📊 Ranking Global:\n")
+    response = await fetch(RANKING_URL)
+    text = await response.text()
+    lines = text.split("\n")
+    for line in lines[1:]:
+        ranking_output.write(line + "\n")
+
+# --- Botones principales ---
+crear_boton("Guardar partida", guardar)
+crear_boton("Cargar partida", cargar)
+crear_boton("Iniciar aventura", lambda e: sala(mapa[0][0]))
+</py-script>
